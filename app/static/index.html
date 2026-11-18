@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScyllaDB IoT Pulse — PoC Télémétrie & Alerting Temps Réel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body {
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(51, 65, 85, 0.7);
+      backdrop-filter: blur(8px);
+    }
+    .pulse-dot {
+      animation: pulse-ring 1.8s infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.5; }
+      100% { transform: scale(0.95); opacity: 1; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation / Cluster Status Bar -->
+  <header class="border-b border-slate-800 bg-slate-950/90 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 font-black text-white text-lg">
+          S
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-lg tracking-tight text-white">ScyllaDB IoT Pulse</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium">
+              PoC Temps Réel
+            </span>
+          </div>
+          <p class="text-xs text-slate-400" id="cluster-subtitle">
+            Connexion au cluster ScyllaDB...
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3 flex-wrap">
+        <div class="hidden md:flex items-center gap-2 text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg">
+          <span class="text-slate-400">Compaction:</span>
+          <span class="text-emerald-400 font-mono font-semibold">TWCS (1d window)</span>
+        </div>
+
+        <button
+          id="sim-toggle-btn"
+          onclick="toggleSimulator()"
+          class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
+        >
+          <span id="sim-dot" class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span>
+          <span id="sim-label">Simulateur Live: ACTIF</span>
+        </button>
+
+        <a
+          href="/docs"
+          target="_blank"
+          class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition font-medium"
+        >
+          API Swagger ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="glass-card rounded-xl p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Total Points (CQL Counter)</span>
+          <span class="text-xs font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded">device_counters</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-total-readings" class="text-3xl font-extrabold text-white font-mono">0</span>
+          <span class="text-xs text-slate-400">écritures</span>
+        </div>
+        <p class="mt-1 text-xs text-slate-500">Incrémentation atomique distribuée sans verrou</p>
+      </div>
+
+      <div class="glass-card rounded-xl p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Alertes Seuils Détectées</span>
+          <span class="text-xs font-mono text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded">sensor_alerts</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-total-alerts" class="text-3xl font-extrabold text-rose-400 font-mono">0</span>
+          <span class="text-xs text-slate-400">anomalies</span>
+        </div>
+        <p class="mt-1 text-xs text-slate-500">Partitionné par jour & trié par clustering DESC</p>
+      </div>
+
+      <div class="glass-card rounded-xl p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Débit Benchmark CQL</span>
+          <span class="text-xs font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded">Prepared + Async</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-throughput" class="text-3xl font-extrabold text-amber-300 font-mono">—</span>
+          <span class="text-xs text-slate-400">ops/sec</span>
+        </div>
+        <p class="mt-1 text-xs text-slate-500" id="kpi-latency-sub">Lancez un stress-test pour mesurer la latence</p>
+      </div>
+
+      <div class="glass-card rounded-xl p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Noeud ScyllaDB & Shards</span>
+          <span class="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded" id="kpi-version">v5.4</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-devices-count" class="text-3xl font-extrabold text-emerald-400 font-mono">0</span>
+          <span class="text-xs text-slate-400">capteurs actifs</span>
+        </div>
+        <p class="mt-1 text-xs text-slate-500" id="kpi-dc-info">TokenAware + DCAwareRoundRobinPolicy</p>
+      </div>
+    </section>
+
+    <!-- Main Dashboard Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- Left Column (4 cols): Devices + Stress Benchmark + Manual TTL Ingestion -->
+      <div class="lg:col-span-4 space-y-6">
+
+        <!-- Sensor Fleet Selector -->
+        <div class="glass-card rounded-xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-sm font-bold text-white">Flotte de Capteurs IoT</h2>
+              <p class="text-xs text-slate-400">Cliquez pour inspecter la partition CQL</p>
+            </div>
+            <button
+              onclick="toggleNewDeviceModal()"
+              class="text-xs px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 transition font-medium"
+            >
+              + Nouveau Capteur
+            </button>
+          </div>
+
+          <!-- Optional New Device Form -->
+          <form id="new-device-form" onsubmit="createNewDevice(event)" class="hidden mb-4 p-3 rounded-lg bg-slate-900/90 border border-slate-700 space-y-2.5 text-xs">
+            <div class="font-semibold text-cyan-300">Ajouter un capteur dans `devices`</div>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="nd-id" type="text" required placeholder="ID (ex: solar-bordeaux-05)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+              <input id="nd-name" type="text" required placeholder="Nom (ex: Onduleur Solaire)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+            </div>
+            <input id="nd-loc" type="text" required placeholder="Localisation (ex: Bordeaux - Parc Sud)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-white" />
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-slate-400 block mb-0.5">Seuil Min (°C)</label>
+                <input id="nd-min" type="number" step="0.1" value="15" required class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+              </div>
+              <div>
+                <label class="text-slate-400 block mb-0.5">Seuil Max (°C)</label>
+                <input id="nd-max" type="number" step="0.1" value="70" required class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white" />
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" onclick="toggleNewDeviceModal()" class="px-2.5 py-1 rounded bg-slate-800 text-slate-300">Annuler</button>
+              <button type="submit" class="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold">Créer</button>
+            </div>
+          </form>
+
+          <div id="device-list" class="space-y-2 max-h-80 overflow-y-auto pr-1">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- Concurrent Write Benchmark Box -->
+        <div class="glass-card rounded-xl p-4 border-l-4 border-l-amber-500">
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-sm font-bold text-white">Stress-Test Concurrent ScyllaDB</h2>
+            <span class="text-[11px] font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded">execute_concurrent</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-3">
+            Exécute une rafale d'insertions CQL préparées en parallèle pour mesurer le débit réel du noeud.
+          </p>
+
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              onclick="triggerBenchmark(500)"
+              class=" benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition"
+            >
+              ⚡ 500 pts
+            </button>
+            <button
+              onclick="triggerBenchmark(2000)"
+              class="benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition"
+            >
+              🚀 2 000 pts
+            </button>
+            <button
+              onclick="triggerBenchmark(5000)"
+              class="benchmark-btn py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-bold text-amber-300 transition"
+            >
+              🔥 5 000 pts
+            </button>
+          </div>
+
+          <div id="benchmark-result" class="hidden mt-3 p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 text-xs font-mono space-y-1">
+            <!-- Populated after benchmark -->
+          </div>
+        </div>
+
+        <!-- Manual Injection & Custom TTL Tester -->
+        <div class="glass-card rounded-xl p-4 border-l-4 border-l-cyan-500">
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-sm font-bold text-white">Injection Manuelle & Test TTL</h2>
+            <span class="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 px-2 py-0.5 rounded">USING TTL ?</span>
+          </div>
+          <p class="text-xs text-slate-400 mb-3">
+            Injectez une mesure (ou une anomalie) avec un TTL court pour observer l'expiration automatique dans ScyllaDB.
+          </p>
+
+          <form onsubmit="submitManualReading(event)" class="space-y-3 text-xs">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-slate-400 block mb-1">Température (°C)</label>
+                <input id="manual-temp" type="number" step="0.1" value="88.5" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="text-slate-400 block mb-1">TTL ScyllaDB (secondes)</label>
+                <select id="manual-ttl" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono">
+                  <option value="30">30s (Expiration rapide)</option>
+                  <option value="60" selected>60s (Démo 1 min)</option>
+                  <option value="300">300s (5 min)</option>
+                  <option value="3600">3600s (1 heure)</option>
+                  <option value="86400">86400s (24 heures)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-slate-400 block mb-1">Humidité (%)</label>
+                <input id="manual-hum" type="number" step="0.1" value="52.0" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="text-slate-400 block mb-1">Puissance (kW)</label>
+                <input id="manual-pwr" type="number" step="0.1" value="19.5" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              class="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-semibold shadow transition cursor-pointer"
+            >
+              Envoyer dans ScyllaDB (Capteur sélectionné)
+            </button>
+          </form>
+          <div id="manual-feedback" class="hidden mt-2 text-xs font-mono px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700"></div>
+        </div>
+
+      </div>
+
+      <!-- Right Column (8 cols): Live Chart + Tabs (Live Rows with TTL / Alerts / CQL Schema) -->
+      <div class="lg:col-span-8 space-y-6">
+
+        <!-- Real-Time Time-Series Chart -->
+        <div class="glass-card rounded-xl p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-base font-bold text-white" id="chart-device-title">Séries Temporelles CQL</h2>
+                <span id="chart-device-badge" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
+                  —
+                </span>
+              </div>
+              <p class="text-xs text-slate-400 mt-0.5" id="chart-partition-info">
+                Partition Key: (device_id, bucket_date) | Clustering: recorded_at DESC
+              </p>
+            </div>
+            <div class="flex items-center gap-3 text-xs">
+              <span class="text-slate-400">Seuils: <strong id="chart-thresholds" class="text-slate-200 font-mono">—</strong></span>
+            </div>
+          </div>
+
+          <div class="h-72 w-full">
+            <canvas id="telemetryChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Tabbed Inspector: Live CQL Rows & TTL | Real-Time Alerts | CQL Schema Architecture -->
+        <div class="glass-card rounded-xl overflow-hidden">
+          <div class="flex border-b border-slate-800 bg-slate-900/60 px-4 pt-2 gap-2">
+            <button
+              onclick="switchTab('rows')"
+              id="tab-btn-rows"
+              class="px-4 py-2 text-xs font-bold border-b-2 border-cyan-400 text-cyan-300 transition"
+            >
+              Lignes CQL & Décompte TTL Live
+            </button>
+            <button
+              onclick="switchTab('alerts')"
+              id="tab-btn-alerts"
+              class="px-4 py-2 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition flex items-center gap-1.5"
+            >
+              <span>Flux d'Alertes</span>
+              <span id="tab-alerts-badge" class="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-mono">0</span>
+            </button>
+            <button
+              onclick="switchTab('schema')"
+              id="tab-btn-schema"
+              class="px-4 py-2 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition"
+            >
+              Architecture CQL (PoC)
+            </button>
+          </div>
+
+          <!-- Tab 1: CQL Rows + Live TTL -->
+          <div id="tab-content-rows" class="p-4">
+            <div class="flex items-center justify-between mb-3 text-xs text-slate-400">
+              <span>Requête exécutée: <code class="text-cyan-300 bg-slate-900 px-1.5 py-0.5 rounded">SELECT *, TTL(temperature) FROM sensor_telemetry WHERE device_id = ? AND bucket_date = ? LIMIT 40</code></span>
+            </div>
+            <div class="overflow-x-auto max-h-80">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="border-b border-slate-800 text-slate-400 uppercase text-[11px]">
+                    <th class="py-2 px-3">Horodatage (Clustering DESC)</th>
+                    <th class="py-2 px-3">Temp (°C)</th>
+                    <th class="py-2 px-3">Humidité</th>
+                    <th class="py-2 px-3">Puissance</th>
+                    <th class="py-2 px-3">Statut</th>
+                    <th class="py-2 px-3 text-right">TTL Restant ScyllaDB</th>
+                  </tr>
+                </thead>
+                <tbody id="telemetry-table-body" class="divide-y divide-slate-800/60 font-mono">
+                  <!-- Populated by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 2: Alerts Feed -->
+          <div id="tab-content-alerts" class="hidden p-4">
+            <div class="mb-3 text-xs text-slate-400">
+              Table <code class="text-rose-300 bg-slate-900 px-1.5 py-0.5 rounded">sensor_alerts</code> — Partitionnée par <code class="text-slate-200">bucket_date</code> pour lister instantanément toutes les anomalies critiques du jour.
+            </div>
+            <div id="alerts-list" class="space-y-2 max-h-80 overflow-y-auto">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <!-- Tab 3: CQL Data Modeling Explanation -->
+          <div id="tab-content-schema" class="hidden p-5 space-y-4 text-xs leading-relaxed text-slate-300">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+                <div class="font-bold text-cyan-400 mb-1">1. Time-Series Bucketing & TWCS</div>
+                <p class="text-slate-400 mb-2">
+                  Pour éviter les partitions infinies ("unbounded partitions"), la clé primaire est composite :
+                  <code class="text-white">PRIMARY KEY ((device_id, bucket_date), recorded_at)</code>.
+                </p>
+                <pre class="bg-slate-900 p-2.5 rounded text-[11px] text-cyan-200 overflow-x-auto">CREATE TABLE sensor_telemetry (
+  device_id text,
+  bucket_date text,
+  recorded_at timestamp,
+  temperature double,
+  humidity double,
+  power_kw double,
+  status text,
+  PRIMARY KEY ((device_id, bucket_date), recorded_at)
+) WITH CLUSTERING ORDER BY (recorded_at DESC)
+  AND compaction = {
+    'class': 'TimeWindowCompactionStrategy',
+    'compaction_window_unit': 'DAYS',
+    'compaction_window_size': 1
+  };</pre>
+              </div>
+
+              <div class="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-3">
+                <div>
+                  <div class="font-bold text-amber-400 mb-1">2. Compteurs Atomiques Distribués (CQL Counter)</div>
+                  <p class="text-slate-400">
+                    ScyllaDB gère des compteurs distribués sans verrou (<code class="text-white">counter</code>) permettant d'incrémenter en temps réel le volume d'événements et d'alertes à très haute fréquence.
+                  </p>
+                  <pre class="mt-1.5 bg-slate-900 p-2 rounded text-[11px] text-amber-200 overflow-x-auto">UPDATE device_counters
+SET total_readings = total_readings + 1
+WHERE device_id = ?;</pre>
+                </div>
+
+                <div>
+                  <div class="font-bold text-emerald-400 mb-1">3. Expiration Automatique (TTL) sans surcharge</div>
+                  <p class="text-slate-400">
+                    Chaque écriture utilise <code class="text-white">USING TTL ?</code>. Combiné à <code class="text-white">TWCS</code>, ScyllaDB supprime les fenêtres temporelles expirées directement sur disque sans coût de lecture.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let selectedDeviceId = null;
+    let devicesCache = [];
+    let telemetryChart = null;
+
+    function initChart() {
+      const ctx = document.getElementById('telemetryChart').getContext('2d');
+      telemetryChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            {
+              label: 'Température (°C)',
+              data: [],
+              borderColor: '#06b6d4',
+              backgroundColor: 'rgba(6, 182, 212, 0.12)',
+              borderWidth: 2.5,
+              pointRadius: 3,
+              pointHoverRadius: 5,
+              tension: 0.3,
+              fill: true,
+            },
+            {
+              label: 'Seuil Max (°C)',
+              data: [],
+              borderColor: 'rgba(244, 63, 94, 0.75)',
+              borderWidth: 1.5,
+              borderDash: [6, 4],
+              pointRadius: 0,
+              fill: false,
+            },
+            {
+              label: 'Seuil Min (°C)',
+              data: [],
+              borderColor: 'rgba(59, 130, 246, 0.65)',
+              borderWidth: 1.5,
+              borderDash: [6, 4],
+              pointRadius: 0,
+              fill: false,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 250 },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: {
+              labels: { color: '#94a3b8', font: { size: 11 } }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#64748b', maxTicksLimit: 10, font: { size: 10 } },
+              grid: { color: 'rgba(51, 65, 85, 0.25)' }
+            },
+            y: {
+              ticks: { color: '#94a3b8', font: { size: 11 } },
+              grid: { color: 'rgba(51, 65, 85, 0.35)' }
+            }
+          }
+        }
+      });
+    }
+
+    async function fetchClusterStatus() {
+      const res = await fetch('/api/cluster');
+      const data = await res.json();
+
+      document.getElementById('cluster-subtitle').textContent =
+        `Keyspace: ${data.keyspace} • DC: ${data.datacenter} (${data.rack}) • Driver: ${data.driver}`;
+      document.getElementById('kpi-total-readings').textContent =
+        (data.total_readings || 0).toLocaleString('fr-FR');
+      document.getElementById('kpi-total-alerts').textContent =
+        (data.total_alerts || 0).toLocaleString('fr-FR');
+      document.getElementById('kpi-version').textContent = `v${data.release_version}`;
+
+      if (data.last_benchmark && data.last_benchmark.throughput_ops_sec > 0) {
+        document.getElementById('kpi-throughput').textContent =
+          data.last_benchmark.throughput_ops_sec.toLocaleString('fr-FR');
+        document.getElementById('kpi-latency-sub').textContent =
+          `${data.last_benchmark.num_records} pts en ${data.last_benchmark.duration_ms} ms (p95: ${data.last_benchmark.p95_latency_ms} ms)`;
+      }
+
+      updateSimulatorUI(data.simulator_running);
+    }
+
+    function updateSimulatorUI(running) {
+      const btn = document.getElementById('sim-toggle-btn');
+      const dot = document.getElementById('sim-dot');
+      const label = document.getElementById('sim-label');
+
+      if (running) {
+        btn.className = 'flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 pulse-dot';
+        label.textContent = 'Simulateur Live: ACTIF';
+      } else {
+        btn.className = 'flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700';
+        dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+        label.textContent = 'Simulateur Live: PAUSE';
+      }
+    }
+
+    async function toggleSimulator() {
+      const res = await fetch('/api/simulator/toggle', { method: 'POST' });
+      const data = await res.json();
+      updateSimulatorUI(data.simulator_running);
+    }
+
+    async function fetchDevices() {
+      const res = await fetch('/api/devices');
+      devicesCache = await res.json();
+      document.getElementById('kpi-devices-count').textContent = devicesCache.length;
+
+      if (!selectedDeviceId && devicesCache.length > 0) {
+        selectedDeviceId = devicesCache[0].device_id;
+      }
+
+      const container = document.getElementById('device-list');
+      container.innerHTML = devicesCache.map(dev => {
+        const isSelected = dev.device_id === selectedDeviceId;
+        const borderClass = isSelected
+          ? 'border-cyan-500 bg-cyan-500/10'
+          : 'border-slate-800 bg-slate-900/60 hover:border-slate-700';
+
+        return `
+          <div
+            onclick="selectDevice('${dev.device_id}')"
+            class="p-3 rounded-lg border ${borderClass} cursor-pointer transition flex items-center justify-between"
+          >
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-xs text-white">${dev.name}</span>
+                <span class="text-[10px] font-mono text-slate-400">${dev.device_id}</span>
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">
+                📍 ${dev.location} • Seuils: ${dev.min_threshold}°C – ${dev.max_threshold}°C
+              </div>
+            </div>
+            <div class="text-right font-mono">
+              <div class="text-xs font-bold text-cyan-300">${(dev.total_readings || 0).toLocaleString('fr-FR')} pts</div>
+              <div class="text-[10px] ${dev.total_alerts > 0 ? 'text-rose-400' : 'text-slate-500'}">
+                ${dev.total_alerts || 0} alertes
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function selectDevice(deviceId) {
+      selectedDeviceId = deviceId;
+      fetchDevices();
+      fetchTelemetryForSelected();
+    }
+
+    async function fetchTelemetryForSelected() {
+      if (!selectedDeviceId) return;
+      const dev = devicesCache.find(d => d.device_id === selectedDeviceId);
+      if (dev) {
+        document.getElementById('chart-device-title').textContent = dev.name;
+        document.getElementById('chart-device-badge').textContent = dev.device_id;
+        document.getElementById('chart-thresholds').textContent = `${dev.min_threshold}°C / ${dev.max_threshold}°C`;
+      }
+
+      const res = await fetch(`/api/telemetry/${encodeURIComponent(selectedDeviceId)}?limit=35`);
+      const rows = await res.json();
+
+      // Rows come ordered by recorded_at DESC from ScyllaDB; reverse for chronological chart left-to-right
+      const chronological = [...rows].reverse();
+      const labels = chronological.map(r => {
+        const d = new Date(r.recorded_at);
+        return d.toLocaleTimeString('fr-FR', { hour12: false });
+      });
+      const temps = chronological.map(r => r.temperature);
+      const maxLine = chronological.map(() => dev ? dev.max_threshold : 75);
+      const minLine = chronological.map(() => dev ? dev.min_threshold : 15);
+
+      telemetryChart.data.labels = labels;
+      telemetryChart.data.datasets[0].data = temps;
+      telemetryChart.data.datasets[1].data = maxLine;
+      telemetryChart.data.datasets[2].data = minLine;
+      telemetryChart.update();
+
+      // Render table in native ScyllaDB DESC clustering order
+      const tbody = document.getElementById('telemetry-table-body');
+      tbody.innerHTML = rows.slice(0, 20).map(r => {
+        const timeStr = new Date(r.recorded_at).toLocaleTimeString('fr-FR', { hour12: false, fractionalSecondDigits: 2 });
+        const isCrit = r.status !== 'NOMINAL';
+        const badge = isCrit
+          ? `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px]">${r.status}</span>`
+          : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">NOMINAL</span>`;
+
+        const ttlVal = r.remaining_ttl !== null && r.remaining_ttl !== undefined ? `${r.remaining_ttl}s` : '—';
+        const ttlColor = (r.remaining_ttl && r.remaining_ttl <= 120) ? 'text-amber-300 font-bold' : 'text-slate-400';
+
+        return `
+          <tr class="hover:bg-slate-900/50">
+            <td class="py-2 px-3 text-slate-300">${timeStr}</td>
+            <td class="py-2 px-3 font-bold ${isCrit ? 'text-rose-400' : 'text-cyan-300'}">${r.temperature.toFixed(2)} °C</td>
+            <td class="py-2 px-3 text-slate-300">${r.humidity.toFixed(1)} %</td>
+            <td class="py-2 px-3 text-slate-300">${r.power_kw.toFixed(2)} kW</td>
+            <td class="py-2 px-3">${badge}</td>
+            <td class="py-2 px-3 text-right ${ttlColor}">⏳ ${ttlVal}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function fetchAlerts() {
+      const res = await fetch('/api/alerts?limit=25');
+      const alerts = await res.json();
+      document.getElementById('tab-alerts-badge').textContent = alerts.length;
+
+      const list = document.getElementById('alerts-list');
+      if (alerts.length === 0) {
+        list.innerHTML = `<div class="text-xs text-slate-500 py-4 text-center">Aucune alerte enregistrée aujourd'hui.</div>`;
+        return;
+      }
+
+      list.innerHTML = alerts.map(a => {
+        const t = new Date(a.triggered_at).toLocaleTimeString('fr-FR', { hour12: false });
+        return `
+          <div class="p-3 rounded-lg bg-rose-950/25 border border-rose-500/30 flex items-center justify-between gap-3 text-xs">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-rose-300">${a.device_id}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200">${a.severity}</span>
+                <span class="text-slate-400 font-mono text-[11px]">${t}</span>
+              </div>
+              <div class="text-slate-200 mt-1">${a.message}</div>
+            </div>
+            <div class="text-right font-mono">
+              <div class="text-sm font-extrabold text-rose-400">${a.temperature.toFixed(1)}°C</div>
+              <div class="text-[10px] text-slate-400">Seuil: ${a.threshold}°C</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function triggerBenchmark(numRecords) {
+      const box = document.getElementById('benchmark-result');
+      box.classList.remove('hidden');
+      box.innerHTML = `<span class="text-amber-300">⏳ Exécution de ${numRecords} écritures CQL concurrentes...</span>`;
+
+      const res = await fetch('/api/benchmark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          num_records: numRecords,
+          concurrency: 120,
+          ttl_seconds: 3600,
+          device_id: selectedDeviceId
+        })
+      });
+      const data = await res.json();
+
+      box.innerHTML = `
+        <div class="text-emerald-400 font-bold">✓ ${data.num_records.toLocaleString('fr-FR')} lignes insérées en ${data.duration_ms} ms</div>
+        <div class="text-slate-300">Débit: <strong class="text-amber-300">${data.throughput_ops_sec.toLocaleString('fr-FR')} écritures/sec</strong></div>
+        <div class="text-slate-400">Latence moy: ${data.avg_latency_ms} ms | p95: ${data.p95_latency_ms} ms</div>
+      `;
+
+      await refreshAll();
+    }
+
+    async function submitManualReading(event) {
+      event.preventDefault();
+      if (!selectedDeviceId) return;
+
+      const temp = parseFloat(document.getElementById('manual-temp').value);
+      const ttl = parseInt(document.getElementById('manual-ttl').value, 10);
+      const hum = parseFloat(document.getElementById('manual-hum').value);
+      const pwr = parseFloat(document.getElementById('manual-pwr').value);
+
+      const res = await fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          device_id: selectedDeviceId,
+          temperature: temp,
+          humidity: hum,
+          power_kw: pwr,
+          ttl_seconds: ttl
+        })
+      });
+      const data = await res.json();
+
+      const fb = document.getElementById('manual-feedback');
+      fb.classList.remove('hidden');
+      fb.innerHTML = `✓ Écrit en <strong class="text-cyan-300">${data.write_latency_ms} ms</strong> (Statut: <span class="${data.status === 'NOMINAL' ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${data.status}</span>, TTL: ${data.ttl_seconds}s)`;
+
+      await refreshAll();
+    }
+
+    function toggleNewDeviceModal() {
+      const form = document.getElementById('new-device-form');
+      form.classList.toggle('hidden');
+    }
+
+    async function createNewDevice(event) {
+      event.preventDefault();
+      const payload = {
+        device_id: document.getElementById('nd-id').value.trim(),
+        name: document.getElementById('nd-name').value.trim(),
+        location: document.getElementById('nd-loc').value.trim(),
+        sensor_type: 'custom_iot',
+        min_threshold: parseFloat(document.getElementById('nd-min').value),
+        max_threshold: parseFloat(document.getElementById('nd-max').value),
+      };
+
+      const res = await fetch('/api/devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (res.ok) {
+        selectedDeviceId = payload.device_id;
+        document.getElementById('new-device-form').reset();
+        document.getElementById('new-device-form').classList.add('hidden');
+        await refreshAll();
+      } else {
+        const err = await res.json();
+        alert(err.detail || 'Erreur lors de la création du capteur');
+      }
+    }
+
+    function switchTab(tab) {
+      ['rows', 'alerts', 'schema'].forEach(t => {
+        const content = document.getElementById(`tab-content-${t}`);
+        const btn = document.getElementById(`tab-btn-${t}`);
+        if (t === tab) {
+          content.classList.remove('hidden');
+          btn.classList.add('border-cyan-400', 'text-cyan-300');
+          btn.classList.remove('border-transparent', 'text-slate-400');
+        } else {
+          content.classList.add('hidden');
+          btn.classList.remove('border-cyan-400', 'text-cyan-300');
+          btn.classList.add('border-transparent', 'text-slate-400');
+        }
+      });
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([
+          fetchClusterStatus(),
+          fetchDevices(),
+          fetchTelemetryForSelected(),
+          fetchAlerts()
+        ]);
+      } catch (e) {
+        console.error('Refresh error:', e);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      initChart();
+      await refreshAll();
+      setInterval(refreshAll, 2000);
+    });
+  </script>
+</body>
+</html>
