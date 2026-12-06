@@ -49,16 +49,25 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-3 flex-wrap">
-        <div class="hidden md:flex items-center gap-2 text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg">
-          <span class="text-slate-400">Compaction:</span>
-          <span class="text-emerald-400 font-mono font-semibold">TWCS (1d window)</span>
-        </div>
+      <div class="flex items-center gap-2.5 flex-wrap">
+        <a
+          href="/"
+          class="flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 transition"
+        >
+          Dashboard Live
+        </a>
+
+        <a
+          href="/tuto"
+          class="flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition"
+        >
+          Tutoriel & Architecture
+        </a>
 
         <button
           id="sim-toggle-btn"
           onclick="toggleSimulator()"
-          class="flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
+          class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
         >
           <span id="sim-dot" class="w-2 h-2 rounded-full bg-emerald-400 pulse-dot"></span>
           <span id="sim-label">Simulateur Live: ACTIF</span>
@@ -69,7 +78,7 @@
           target="_blank"
           class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition font-medium"
         >
-          API Swagger ↗
+          API Swagger
         </a>
       </div>
     </div>
@@ -192,21 +201,21 @@
           <div class="grid grid-cols-3 gap-2">
             <button
               onclick="triggerBenchmark(500)"
-              class=" benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition"
+              class="benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer"
             >
-              ⚡ 500 pts
+              500 pts
             </button>
             <button
               onclick="triggerBenchmark(2000)"
-              class="benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition"
+              class="benchmark-btn py-2 px-3 rounded-lg bg-slate-800 hover:bg-amber-500/20 hover:border-amber-500/50 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer"
             >
-              🚀 2 000 pts
+              2 000 pts
             </button>
             <button
               onclick="triggerBenchmark(5000)"
-              class="benchmark-btn py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-bold text-amber-300 transition"
+              class="benchmark-btn py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-xs font-bold text-amber-300 transition cursor-pointer"
             >
-              🔥 5 000 pts
+              5 000 pts
             </button>
           </div>
 
@@ -479,12 +488,14 @@ WHERE device_id = ?;</pre>
       const data = await res.json();
 
       document.getElementById('cluster-subtitle').textContent =
-        `Keyspace: ${data.keyspace} • DC: ${data.datacenter} (${data.rack}) • Driver: ${data.driver}`;
+        `Keyspace: ${data.keyspace} • ${data.engine} • DC: ${data.datacenter} (${data.rack})`;
       document.getElementById('kpi-total-readings').textContent =
         (data.total_readings || 0).toLocaleString('fr-FR');
       document.getElementById('kpi-total-alerts').textContent =
         (data.total_alerts || 0).toLocaleString('fr-FR');
-      document.getElementById('kpi-version').textContent = `v${data.release_version}`;
+      document.getElementById('kpi-version').textContent =
+        data.mode === 'local' ? 'Local (Sans Docker)' : `v${data.release_version}`;
+      document.getElementById('kpi-dc-info').textContent = data.driver;
 
       if (data.last_benchmark && data.last_benchmark.throughput_ops_sec > 0) {
         document.getElementById('kpi-throughput').textContent =
@@ -524,7 +535,9 @@ WHERE device_id = ?;</pre>
       document.getElementById('kpi-devices-count').textContent = devicesCache.length;
 
       if (!selectedDeviceId && devicesCache.length > 0) {
-        selectedDeviceId = devicesCache[0].device_id;
+        const urlDevice = new URLSearchParams(window.location.search).get('device');
+        const matched = urlDevice && devicesCache.find(d => d.device_id === urlDevice);
+        selectedDeviceId = matched ? matched.device_id : devicesCache[0].device_id;
       }
 
       const container = document.getElementById('device-list');
@@ -545,7 +558,7 @@ WHERE device_id = ?;</pre>
                 <span class="text-[10px] font-mono text-slate-400">${dev.device_id}</span>
               </div>
               <div class="text-[11px] text-slate-400 mt-0.5">
-                📍 ${dev.location} • Seuils: ${dev.min_threshold}°C – ${dev.max_threshold}°C
+                ${dev.location} • Seuils : ${dev.min_threshold}°C – ${dev.max_threshold}°C
               </div>
             </div>
             <div class="text-right font-mono">
@@ -612,7 +625,7 @@ WHERE device_id = ?;</pre>
             <td class="py-2 px-3 text-slate-300">${r.humidity.toFixed(1)} %</td>
             <td class="py-2 px-3 text-slate-300">${r.power_kw.toFixed(2)} kW</td>
             <td class="py-2 px-3">${badge}</td>
-            <td class="py-2 px-3 text-right ${ttlColor}">⏳ ${ttlVal}</td>
+            <td class="py-2 px-3 text-right ${ttlColor}">${ttlVal}</td>
           </tr>
         `;
       }).join('');
@@ -653,7 +666,7 @@ WHERE device_id = ?;</pre>
     async function triggerBenchmark(numRecords) {
       const box = document.getElementById('benchmark-result');
       box.classList.remove('hidden');
-      box.innerHTML = `<span class="text-amber-300">⏳ Exécution de ${numRecords} écritures CQL concurrentes...</span>`;
+      box.innerHTML = `<span class="text-amber-300">Exécution de ${numRecords} écritures CQL concurrentes...</span>`;
 
       const res = await fetch('/api/benchmark', {
         method: 'POST',
@@ -668,9 +681,9 @@ WHERE device_id = ?;</pre>
       const data = await res.json();
 
       box.innerHTML = `
-        <div class="text-emerald-400 font-bold">✓ ${data.num_records.toLocaleString('fr-FR')} lignes insérées en ${data.duration_ms} ms</div>
-        <div class="text-slate-300">Débit: <strong class="text-amber-300">${data.throughput_ops_sec.toLocaleString('fr-FR')} écritures/sec</strong></div>
-        <div class="text-slate-400">Latence moy: ${data.avg_latency_ms} ms | p95: ${data.p95_latency_ms} ms</div>
+        <div class="text-emerald-400 font-bold">Terminé : ${data.num_records.toLocaleString('fr-FR')} lignes insérées en ${data.duration_ms} ms</div>
+        <div class="text-slate-300">Débit : <strong class="text-amber-300">${data.throughput_ops_sec.toLocaleString('fr-FR')} écritures/sec</strong></div>
+        <div class="text-slate-400">Latence moy : ${data.avg_latency_ms} ms | p95 : ${data.p95_latency_ms} ms</div>
       `;
 
       await refreshAll();
@@ -700,7 +713,7 @@ WHERE device_id = ?;</pre>
 
       const fb = document.getElementById('manual-feedback');
       fb.classList.remove('hidden');
-      fb.innerHTML = `✓ Écrit en <strong class="text-cyan-300">${data.write_latency_ms} ms</strong> (Statut: <span class="${data.status === 'NOMINAL' ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${data.status}</span>, TTL: ${data.ttl_seconds}s)`;
+      fb.innerHTML = `Enregistré en <strong class="text-cyan-300">${data.write_latency_ms} ms</strong> (Statut : <span class="${data.status === 'NOMINAL' ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${data.status}</span>, TTL : ${data.ttl_seconds}s)`;
 
       await refreshAll();
     }

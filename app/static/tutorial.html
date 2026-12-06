@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tutoriel Interactif ScyllaDB — Comprendre l'Architecture & Construire le Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body {
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(51, 65, 85, 0.7);
+      backdrop-filter: blur(8px);
+    }
+    .shard-card {
+      transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .shard-active {
+      border-color: #22d3ee !important;
+      background: rgba(6, 182, 212, 0.16) !important;
+      box-shadow: 0 0 28px rgba(6, 182, 212, 0.32);
+      transform: translateY(-4px) scale(1.02);
+    }
+    .step-badge-done {
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+      border-color: rgba(16, 185, 129, 0.5);
+    }
+    @keyframes packet-glow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.5); }
+      50% { box-shadow: 0 0 18px 4px rgba(34, 211, 238, 0.35); }
+    }
+    .glow-active {
+      animation: packet-glow 1.8s infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation (shared style with Dashboard) -->
+  <header class="border-b border-slate-800 bg-slate-950/90 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 font-black text-white text-lg">
+          S
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-lg tracking-tight text-white">ScyllaDB IoT Pulse</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">
+              Mode Présentation Étudiants
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">
+            Comprendre visuellement pourquoi ScyllaDB excelle sur l'IoT et construire le Dashboard étape par étape
+          </p>
+        </div>
+      </div>
+
+      <nav class="flex items-center gap-2 flex-wrap">
+        <a
+          href="/"
+          class="flex items-center px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition"
+        >
+          Dashboard Live
+        </a>
+        <a
+          href="/tuto"
+          class="flex items-center px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 transition"
+        >
+          Tutoriel & Architecture
+        </a>
+        <a
+          href="/docs"
+          target="_blank"
+          class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition font-medium"
+        >
+          API Swagger
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 space-y-10 flex-1">
+
+    <!-- HERO + PROGRESS TRACKER -->
+    <section class="glass-card rounded-2xl p-6 sm:p-8 border-t-4 border-t-cyan-500 relative overflow-hidden">
+      <div class="max-w-3xl">
+        <div class="inline-flex items-center gap-2 text-xs font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-3 py-1 rounded-full mb-3">
+          <span>GUIDE INTERACTIF</span>
+          <span>•</span>
+          <span>DU MODÈLE CQL AU DASHBOARD TEMPS RÉEL</span>
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          Pourquoi choisir <span class="text-cyan-400">ScyllaDB</span> pour la télémétrie IoT ?
+        </h2>
+        <p class="mt-2.5 text-sm text-slate-300 leading-relaxed">
+          Cette page explique graphiquement le fonctionnement interne de ScyllaDB, puis vous permet d'exécuter
+          <strong class="text-white">en direct</strong> chaque étape CQL (modélisation, ajout d'un capteur, écriture avec TTL, rafale haute fréquence)
+          pour voir le résultat apparaître immédiatement sur le Dashboard.
+        </p>
+      </div>
+
+      <!-- Live Interactive Progress Bar -->
+      <div class="mt-6 grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+        <a href="#why-scylla" id="prog-1" class="p-2.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 flex items-center gap-2 hover:bg-cyan-500/15 transition">
+          <span class="w-6 h-6 rounded-full bg-cyan-500/25 text-cyan-300 flex items-center justify-center font-bold shrink-0">1</span>
+          <span class="font-semibold text-slate-100">Architecture Shards</span>
+        </a>
+        <a href="#step-device" id="prog-2" class="p-2.5 rounded-xl border border-slate-700 bg-slate-900/70 flex items-center gap-2 hover:border-slate-600 transition">
+          <span class="w-6 h-6 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center font-bold shrink-0">2</span>
+          <span class="font-semibold text-slate-300">Créer un Capteur</span>
+        </a>
+        <a href="#step-ttl" id="prog-3" class="p-2.5 rounded-xl border border-slate-700 bg-slate-900/70 flex items-center gap-2 hover:border-slate-600 transition">
+          <span class="w-6 h-6 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center font-bold shrink-0">3</span>
+          <span class="font-semibold text-slate-300">TTL & Alertes</span>
+        </a>
+        <a href="#step-burst" id="prog-4" class="p-2.5 rounded-xl border border-slate-700 bg-slate-900/70 flex items-center gap-2 hover:border-slate-600 transition">
+          <span class="w-6 h-6 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center font-bold shrink-0">4</span>
+          <span class="font-semibold text-slate-300">Burst & Compteurs</span>
+        </a>
+        <a href="#step-result" id="prog-5" class="p-2.5 rounded-xl border border-slate-700 bg-slate-900/70 flex items-center gap-2 hover:border-slate-600 transition col-span-2 sm:col-span-1">
+          <span class="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold shrink-0">5</span>
+          <span class="font-semibold text-emerald-300">Résultat Dashboard</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PARTIE 1 : POURQUOI SCYLLADB ? (GRAPHIQUE + SHARD-PER-CORE SIMULATOR) -->
+    <!-- =================================================================== -->
+    <section id="why-scylla" class="space-y-6 scroll-mt-20">
+      <div class="flex items-center gap-3">
+        <span class="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 font-mono text-xs font-bold border border-cyan-500/30">PARTIE 1</span>
+        <h3 class="text-xl font-bold text-white">Pourquoi ScyllaDB ? (Le fonctionnement visuel)</h3>
+      </div>
+
+      <!-- 3 Visual Pillars -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="glass-card rounded-xl p-5 border-l-4 border-l-rose-500">
+          <div class="text-xs font-mono text-rose-400 uppercase font-bold mb-1">Le problème du SQL classique</div>
+          <h4 class="font-bold text-white text-sm mb-2">Verrous, index B-Tree & goulot d'étranglement</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Avec des milliers de capteurs IoT écrivant chaque seconde, une base SQL traditionnelle sature vite sur les verrous de table, les mises à jour d'index et les requêtes <code class="text-rose-300">DELETE</code> massives pour purger l'historique.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-xl p-5 border-l-4 border-l-amber-500">
+          <div class="text-xs font-mono text-amber-400 uppercase font-bold mb-1">La limite d'Apache Cassandra</div>
+          <h4 class="font-bold text-white text-sm mb-2">Écrit en Java → Pauses Garbage Collector</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Cassandra possède un excellent modèle distribué (CQL), mais repose sur la JVM. Sous forte charge, le Garbage Collector provoque des pics imprévisibles de latence (<strong class="text-amber-200">latence P99 élevée</strong>) et consomme beaucoup de RAM.
+          </p>
+        </div>
+
+        <div class="glass-card rounded-xl p-5 border-l-4 border-l-cyan-400">
+          <div class="text-xs font-mono text-cyan-400 uppercase font-bold mb-1">La réponse ScyllaDB (C++ / Seastar)</div>
+          <h4 class="font-bold text-white text-sm mb-2">1 Cœur CPU = 1 Shard isolé (Shared-Nothing)</h4>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Réécrit entièrement en <strong class="text-white">C++</strong> avec le moteur asynchrone Seastar : zéro Garbage Collector, zéro verrou entre cœurs. Le driver Python envoie chaque requête <strong class="text-cyan-300">directement au bon cœur CPU</strong> en moins d'une milliseconde.
+          </p>
+        </div>
+      </div>
+
+      <!-- Interactive Visual Grid: Shard-per-Core Simulator + Latency Chart -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Interactive Shard-per-Core + Partition Key Simulator (7 cols) -->
+        <div class="lg:col-span-7 glass-card rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>Simulateur Graphique : Routage Token-Aware & Shard-per-Core</span>
+              </h4>
+              <p class="text-xs text-slate-400 mt-0.5">
+                Testez un capteur pour voir comment ScyllaDB hache la clé de partition et cible directement 1 seul cœur CPU.
+              </p>
+            </div>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+              Murmur3Partitioner
+            </span>
+          </div>
+
+          <!-- Controls -->
+          <div class="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-wrap items-end gap-3 text-xs">
+            <div class="flex-1 min-w-[160px]">
+              <label class="text-slate-400 block mb-1">device_id (Partie 1 de la clé)</label>
+              <input
+                id="sim-device-input"
+                type="text"
+                value="turbine-paris-01"
+                oninput="runShardSimulation()"
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-cyan-300 font-mono"
+              />
+            </div>
+            <div class="w-36">
+              <label class="text-slate-400 block mb-1">bucket_date (Partie 2)</label>
+              <input
+                id="sim-date-input"
+                type="text"
+                oninput="runShardSimulation()"
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-emerald-300 font-mono"
+              />
+            </div>
+            <button
+              onclick="cycleSampleSensor()"
+              class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold transition cursor-pointer"
+            >
+              Tester un autre capteur
+            </button>
+          </div>
+
+          <!-- Pipeline Flow Diagram -->
+          <div class="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-mono bg-slate-900/60 border border-slate-800 rounded-xl p-3">
+            <div class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-center">
+              <div class="text-[10px] text-slate-400">CLÉ DE PARTITION</div>
+              <div id="sim-pk-display" class="text-cyan-300 font-bold">(turbine-paris-01, 2026-12-06)</div>
+            </div>
+            <div class="text-slate-500 font-bold text-base">→</div>
+            <div class="px-2.5 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-center">
+              <div class="text-[10px] text-indigo-300">HASH MURMUR3 (TOKEN)</div>
+              <div id="sim-token-display" class="text-white font-bold">0</div>
+            </div>
+            <div class="text-slate-500 font-bold text-base">→</div>
+            <div class="px-2.5 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-center">
+              <div class="text-[10px] text-emerald-300">CIBLE DIRECTE</div>
+              <div id="sim-target-display" class="text-emerald-300 font-bold">Shard #0 (Core 0)</div>
+            </div>
+          </div>
+
+          <!-- 4 Shards Visual Architecture -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div id="shard-box-0" class="shard-card rounded-xl p-3 border border-slate-800 bg-slate-900/70 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-white">Shard 0</span>
+                <span class="text-[10px] font-mono text-slate-400">CPU 0</span>
+              </div>
+              <div class="space-y-1 text-[10px] font-mono">
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">RAM dédiée</div>
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">File NVMe #0</div>
+              </div>
+              <div id="shard-status-0" class="text-[10px] text-slate-500 font-mono">En veille</div>
+            </div>
+
+            <div id="shard-box-1" class="shard-card rounded-xl p-3 border border-slate-800 bg-slate-900/70 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-white">Shard 1</span>
+                <span class="text-[10px] font-mono text-slate-400">CPU 1</span>
+              </div>
+              <div class="space-y-1 text-[10px] font-mono">
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">RAM dédiée</div>
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">File NVMe #1</div>
+              </div>
+              <div id="shard-status-1" class="text-[10px] text-slate-500 font-mono">En veille</div>
+            </div>
+
+            <div id="shard-box-2" class="shard-card rounded-xl p-3 border border-slate-800 bg-slate-900/70 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-white">Shard 2</span>
+                <span class="text-[10px] font-mono text-slate-400">CPU 2</span>
+              </div>
+              <div class="space-y-1 text-[10px] font-mono">
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">RAM dédiée</div>
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">File NVMe #2</div>
+              </div>
+              <div id="shard-status-2" class="text-[10px] text-slate-500 font-mono">En veille</div>
+            </div>
+
+            <div id="shard-box-3" class="shard-card rounded-xl p-3 border border-slate-800 bg-slate-900/70 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-white">Shard 3</span>
+                <span class="text-[10px] font-mono text-slate-400">CPU 3</span>
+              </div>
+              <div class="space-y-1 text-[10px] font-mono">
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">RAM dédiée</div>
+                <div class="px-2 py-1 rounded bg-slate-950 text-slate-300 border border-slate-800">File NVMe #3</div>
+              </div>
+              <div id="shard-status-3" class="text-[10px] text-slate-500 font-mono">En veille</div>
+            </div>
+          </div>
+
+          <!-- Inside the Partition: Clustering Order Explanation -->
+          <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs">
+            <div class="flex items-center justify-between mb-2">
+              <span class="font-bold text-cyan-300">À l'intérieur de cette partition sur disque (CLUSTERING ORDER BY recorded_at DESC) :</span>
+              <span class="text-[10px] font-mono text-emerald-400">Lecture O(1) séquentielle</span>
+            </div>
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 font-mono text-[11px]">
+              <div class="px-2.5 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 shrink-0">
+                15:45:02 → 58.4°C <span class="text-emerald-400">(Plus récent)</span>
+              </div>
+              <span class="text-slate-500">→</span>
+              <div class="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-300 shrink-0">
+                15:45:00 → 57.9°C
+              </div>
+              <span class="text-slate-500">→</span>
+              <div class="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-slate-400 shrink-0">
+                15:44:58 → 58.1°C
+              </div>
+              <span class="text-slate-500">→</span>
+              <div class="px-2.5 py-1.5 rounded bg-slate-900/50 border border-slate-800 text-slate-500 shrink-0">
+                ... LIMIT 35 (sans tri!)
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- P99 Latency Benchmark Comparison Chart (5 cols) -->
+        <div class="lg:col-span-5 glass-card rounded-2xl p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <h4 class="text-sm font-bold text-white">Comparaison : Latence P99 sous charge</h4>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Plus bas = Meilleur</span>
+            </div>
+            <p class="text-xs text-slate-400 mb-4">
+              Évolution typique de la latence P99 (en millisecondes) lorsque le débit d'écriture IoT augmente.
+            </p>
+          </div>
+
+          <div class="h-60 w-full">
+            <canvas id="comparisonChart"></canvas>
+          </div>
+
+          <div class="mt-4 p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+            <strong class="text-cyan-300">À retenir :</strong> Grâce au stockage <strong class="text-white">LSM-Tree</strong> (écritures séquentielles en mémoire puis flush sur disque) et à l'absence de Garbage Collector, ScyllaDB garde une latence quasi constante même lors des pics d'ingestion.
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- PARTIE 2 : TUTORIEL INTERACTIF PAS-À-PAS (ALIMENTE LE DASHBOARD)    -->
+    <!-- =================================================================== -->
+    <section class="space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-3">
+          <span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-mono text-xs font-bold border border-emerald-500/30">PARTIE 2</span>
+          <h3 class="text-xl font-bold text-white">Tutoriel en Direct : Construire les données du Dashboard</h3>
+        </div>
+        <span class="text-xs text-slate-400">
+          Chaque bouton exécute réellement les requêtes sur l'API FastAPI et met à jour le Dashboard.
+        </span>
+      </div>
+
+      <!-- ÉTAPE 2 : CRÉER UN CAPTEUR -->
+      <div id="step-device" class="glass-card rounded-2xl p-6 scroll-mt-20">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-6 space-y-3">
+            <div class="flex items-center gap-2.5">
+              <span id="badge-step-2" class="px-2.5 py-1 rounded-lg text-xs font-bold border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">Étape 2</span>
+              <h4 class="text-base font-bold text-white">Déclarer un capteur dans la table <code class="text-cyan-300">devices</code></h4>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Dans ScyllaDB, on sépare les <strong class="text-white">métadonnées stables</strong> (nom, localisation, seuils d'alerte) des
+              <strong class="text-white">séries temporelles</strong>. La table <code class="text-cyan-300">devices</code> a une clé primaire simple :
+              <code class="text-white">device_id</code>.
+            </p>
+            <pre id="cql-preview-device" class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-[11px] font-mono text-cyan-200 overflow-x-auto">INSERT INTO iot_poc.devices (
+  device_id, name, location, min_threshold, max_threshold, created_at
+) VALUES (
+  'demo-amphi-01', 'Capteur Démo Amphi', 'Salle de Présentation', 15.0, 65.0, toTimestamp(now())
+);</pre>
+          </div>
+
+          <div class="lg:col-span-6 p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-3">
+            <div class="text-xs font-bold text-white">Paramètres du capteur de démonstration</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label class="text-slate-400 block mb-1">ID du capteur (`device_id`)</label>
+                <input id="tuto-dev-id" type="text" value="demo-amphi-01" oninput="updateCqlPreviews()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-cyan-300 font-mono" />
+              </div>
+              <div>
+                <label class="text-slate-400 block mb-1">Nom affiché sur le Dashboard</label>
+                <input id="tuto-dev-name" type="text" value="Capteur Démo Amphi" oninput="updateCqlPreviews()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+              </div>
+              <div>
+                <label class="text-slate-400 block mb-1">Localisation</label>
+                <input id="tuto-dev-loc" type="text" value="Salle de Présentation" oninput="updateCqlPreviews()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-slate-400 block mb-1">Min (°C)</label>
+                  <input id="tuto-dev-min" type="number" value="15" oninput="updateCqlPreviews()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono" />
+                </div>
+                <div>
+                  <label class="text-slate-400 block mb-1">Max (°C)</label>
+                  <input id="tuto-dev-max" type="number" value="65" oninput="updateCqlPreviews()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono" />
+                </div>
+              </div>
+            </div>
+
+            <button
+              onclick="executeStep2CreateDevice()"
+              class="w-full py-2.5 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition cursor-pointer"
+            >
+              Exécuter l'étape 2 : Créer ce capteur dans la base
+            </button>
+
+            <div id="step2-output" class="hidden p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs font-mono text-emerald-300"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ÉTAPE 3 : INGESTION TIME-SERIES + TTL + TWCS + ALERTING -->
+      <div id="step-ttl" class="glass-card rounded-2xl p-6 scroll-mt-20">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-6 space-y-3">
+            <div class="flex items-center gap-2.5">
+              <span id="badge-step-3" class="px-2.5 py-1 rounded-lg text-xs font-bold border border-amber-500/40 bg-amber-500/15 text-amber-300">Étape 3</span>
+              <h4 class="text-base font-bold text-white">Écrire avec <code class="text-amber-300">USING TTL</code>, TWCS & détecter une alerte</h4>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              En IoT, les données anciennes doivent expirer automatiquement. Plutôt que des <code class="text-rose-300">DELETE</code> lents qui créent des <em>tombstones</em>, ScyllaDB associe un <strong class="text-white">TTL (Time-To-Live)</strong> à chaque ligne et regroupe les fichiers disque par fenêtre temporelle (<strong class="text-amber-300">TWCS</strong>) : quand une fenêtre expire, tout le fichier est supprimé instantanément.
+            </p>
+
+            <!-- Visual TWCS Windows Diagram -->
+            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+              <div class="text-[11px] font-bold text-slate-300">Stratégie TWCS (TimeWindowCompactionStrategy — 1 SSTable / jour) :</div>
+              <div class="grid grid-cols-3 gap-2 text-[11px] font-mono text-center">
+                <div class="p-2 rounded-lg bg-slate-900/50 border border-dashed border-slate-700 text-slate-500">
+                  <div class="line-through">Jour J-2</div>
+                  <div class="text-[10px] text-rose-400 mt-0.5">TTL expiré → Drop O(1)</div>
+                </div>
+                <div class="p-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-300">
+                  <div>Jour J-1</div>
+                  <div class="text-[10px] text-amber-300 mt-0.5">Fermé (lecture seule)</div>
+                </div>
+                <div class="p-2 rounded-lg bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 font-bold">
+                  <div>Aujourd'hui</div>
+                  <div class="text-[10px] text-emerald-400 mt-0.5">Écritures actives</div>
+                </div>
+              </div>
+            </div>
+
+            <pre id="cql-preview-ttl" class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-[11px] font-mono text-amber-200 overflow-x-auto">INSERT INTO iot_poc.sensor_telemetry (
+  device_id, bucket_date, recorded_at, temperature, humidity, power_kw, status
+) VALUES (
+  'demo-amphi-01', '2026-12-06', toTimestamp(now()), 92.5, 50.0, 21.4, 'CRITICAL_HIGH'
+) USING TTL 45;</pre>
+          </div>
+
+          <div class="lg:col-span-6 p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-4">
+            <div class="text-xs font-bold text-white">Tester l'expiration TTL et l'alerte temps réel en direct</div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                onclick="executeStep3Ingest(42.5, 45)"
+                class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 hover:border-cyan-500/50 text-xs font-bold text-cyan-300 transition cursor-pointer"
+              >
+                Mesure normale (42.5°C, TTL 45s)
+              </button>
+              <button
+                onclick="executeStep3Ingest(92.5, 45)"
+                class="py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-bold text-rose-300 transition cursor-pointer"
+              >
+                Alerte critique (92.5°C, TTL 45s)
+              </button>
+            </div>
+
+            <div id="step3-output" class="hidden p-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono space-y-1"></div>
+
+            <!-- Live TTL Countdown Monitor -->
+            <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-slate-200">Moniteur Live du TTL (interroge la base chaque seconde)</span>
+                <span id="ttl-monitor-status" class="font-mono text-[11px] text-slate-400">En attente d'une écriture...</span>
+              </div>
+              <div class="w-full h-3 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                <div id="ttl-progress-bar" class="h-full bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500 transition-all duration-500" style="width: 0%"></div>
+              </div>
+              <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span id="ttl-monitor-detail">Cliquez sur un bouton ci-dessus pour observer le décompte jusqu'à 0s.</span>
+                <span id="ttl-monitor-seconds" class="text-amber-300 font-bold">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ÉTAPE 4 : COMPTEURS ATOMIQUES & RAFALE CONCURRENTE -->
+      <div id="step-burst" class="glass-card rounded-2xl p-6 scroll-mt-20">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-6 space-y-3">
+            <div class="flex items-center gap-2.5">
+              <span id="badge-step-4" class="px-2.5 py-1 rounded-lg text-xs font-bold border border-purple-500/40 bg-purple-500/15 text-purple-300">Étape 4</span>
+              <h4 class="text-base font-bold text-white">Ingestion Haute Fréquence & Compteurs Atomiques (<code class="text-purple-300">counter</code>)</h4>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              En NoSQL distribué, faire un <code class="text-rose-300">SELECT COUNT(*)</code> sur des milliards de lignes est un anti-pattern (cela scannerait tous les nœuds).
+              ScyllaDB fournit un type natif <strong class="text-purple-300">counter</strong> incrémenté atomiquement à chaque écriture, couplé à l'exécution asynchrone par requêtes préparées (<code class="text-white">execute_concurrent_with_args</code>).
+            </p>
+            <pre class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-[11px] font-mono text-purple-200 overflow-x-auto">-- 1. Requête préparée exécutée en parallèle sur les shards
+INSERT INTO sensor_telemetry (...) VALUES (?, ?, ?, ?, ?, ?, ?) USING TTL ?;
+
+-- 2. Incrémentation atomique sans verrou (pas de SELECT COUNT(*))
+UPDATE iot_poc.device_counters
+SET total_readings = total_readings + 1000
+WHERE device_id = 'demo-amphi-01';</pre>
+          </div>
+
+          <div class="lg:col-span-6 p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-white">Lancer une rafale d'écritures réelles</span>
+              <span class="text-[11px] font-mono text-slate-400">Capteur cible : <strong id="burst-target-label" class="text-cyan-300">demo-amphi-01</strong></span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                onclick="executeStep4Burst(500)"
+                class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-purple-500/20 border border-slate-700 hover:border-purple-500/50 text-xs font-bold text-slate-200 transition cursor-pointer"
+              >
+                Rafale 500 mesures
+              </button>
+              <button
+                onclick="executeStep4Burst(2000)"
+                class="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white transition cursor-pointer"
+              >
+                Rafale 2 000 mesures
+              </button>
+            </div>
+
+            <!-- Live Benchmark Metrics -->
+            <div class="grid grid-cols-3 gap-2.5 text-center">
+              <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div class="text-[10px] text-slate-400 uppercase">Débit mesuré</div>
+                <div id="tuto-bench-ops" class="text-lg font-extrabold text-amber-300 font-mono mt-1">—</div>
+                <div class="text-[10px] text-slate-500">écritures / sec</div>
+              </div>
+              <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div class="text-[10px] text-slate-400 uppercase">Durée totale</div>
+                <div id="tuto-bench-ms" class="text-lg font-extrabold text-cyan-300 font-mono mt-1">—</div>
+                <div class="text-[10px] text-slate-500">millisecondes</div>
+              </div>
+              <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                <div class="text-[10px] text-slate-400 uppercase">Latence P95</div>
+                <div id="tuto-bench-p95" class="text-lg font-extrabold text-emerald-400 font-mono mt-1">—</div>
+                <div class="text-[10px] text-slate-500">ms / écriture</div>
+              </div>
+            </div>
+
+            <div id="step4-output" class="hidden p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs font-mono text-emerald-300"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ÉTAPE 5 : RÉSULTAT FINAL — COMMENT CHAQUE TABLE ALIMENTE LE DASHBOARD -->
+      <div id="step-result" class="glass-card rounded-2xl p-6 sm:p-8 border-2 border-emerald-500/40 bg-gradient-to-br from-slate-900/95 via-slate-900/90 to-emerald-950/30 scroll-mt-20">
+        <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Étape 5 • Résultat Final</span>
+              <span class="text-xs font-mono text-slate-400">Architecture CQL → Interface Utilisateur</span>
+            </div>
+            <h4 class="text-xl font-extrabold text-white">Voici comment vos 4 tables alimentent le Dashboard Temps Réel</h4>
+          </div>
+          <a
+            id="open-dashboard-cta"
+            href="/?device=demo-amphi-01"
+            class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition"
+          >
+            <span>Ouvrir le Dashboard avec vos données</span>
+            <span>→</span>
+          </a>
+        </div>
+
+        <!-- Visual Architecture-to-Dashboard Mapping Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono font-bold text-cyan-300">1. devices</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">PK: device_id</span>
+            </div>
+            <div class="text-xs text-slate-300">Alimente la liste <strong class="text-white">Flotte de Capteurs</strong> et les lignes de seuils Min/Max sur le graphique.</div>
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-mono">
+              <span class="text-slate-400">En base :</span>
+              <span id="live-map-devices" class="text-cyan-300 font-bold">— capteurs</span>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono font-bold text-emerald-300">2. sensor_telemetry</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">TWCS + TTL</span>
+            </div>
+            <div class="text-xs text-slate-300">Alimente la <strong class="text-white">Courbe Temporelle</strong> et le tableau <strong class="text-white">Décompte TTL Live</strong> en 1 seule lecture partitionnée.</div>
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-mono">
+              <span class="text-slate-400">Clustering :</span>
+              <span class="text-emerald-400 font-bold">recorded_at DESC</span>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono font-bold text-purple-300">3. device_counters</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">CQL Counter</span>
+            </div>
+            <div class="text-xs text-slate-300">Alimente les <strong class="text-white">KPI globaux</strong> en haut du Dashboard en temps réel sans aucun <code class="text-slate-400">COUNT(*)</code>.</div>
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-mono">
+              <span class="text-slate-400">Total live :</span>
+              <span id="live-map-readings" class="text-purple-300 font-bold">— pts</span>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-mono font-bold text-rose-300">4. sensor_alerts</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">PK: bucket_date</span>
+            </div>
+            <div class="text-xs text-slate-300">Alimente l'onglet <strong class="text-white">Flux d'Alertes</strong> regroupant toutes les anomalies critiques du jour.</div>
+            <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-xs font-mono">
+              <span class="text-slate-400">Alertes live :</span>
+              <span id="live-map-alerts" class="text-rose-400 font-bold">— alertes</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    const sampleSensors = [
+      'turbine-paris-01',
+      'cryo-lyon-02',
+      'rack-mars-03',
+      'press-lille-04',
+      'demo-amphi-01',
+    ];
+    let sampleIdx = 0;
+    let watchedTtlDevice = null;
+    let watchedTtlTimestamp = null;
+    let watchedInitialTtl = 45;
+
+    function getTodayStr() {
+      return new Date().toISOString().slice(0, 10);
+    }
+
+    // Deterministic Murmur3-like 64-bit style hash visualization for students
+    function computeSimulatedToken(key) {
+      let h1 = 0xdeadbeef ^ key.length;
+      let h2 = 0x41c6ce57 ^ key.length;
+      for (let i = 0; i < key.length; i++) {
+        const ch = key.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+      }
+      h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+      h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+      const token = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+      const signedToken = token % 2 === 0 ? token : -token;
+      const shard = Math.abs(h1) % 4;
+      return { token: signedToken, shard };
+    }
+
+    function runShardSimulation() {
+      const devId = document.getElementById('sim-device-input').value.trim() || 'turbine-paris-01';
+      const dateStr = document.getElementById('sim-date-input').value.trim() || getTodayStr();
+      const key = `${devId}:${dateStr}`;
+      const { token, shard } = computeSimulatedToken(key);
+
+      document.getElementById('sim-pk-display').textContent = `(${devId}, ${dateStr})`;
+      document.getElementById('sim-token-display').textContent = token.toLocaleString('fr-FR');
+      document.getElementById('sim-target-display').textContent = `Shard #${shard} (Core ${shard})`;
+
+      for (let i = 0; i < 4; i++) {
+        const box = document.getElementById(`shard-box-${i}`);
+        const status = document.getElementById(`shard-status-${i}`);
+        if (i === shard) {
+          box.classList.add('shard-active');
+          status.textContent = 'Propriétaire de la partition';
+          status.className = 'text-[10px] text-cyan-300 font-mono font-bold';
+        } else {
+          box.classList.remove('shard-active');
+          status.textContent = 'Non sollicité (0 verrou)';
+          status.className = 'text-[10px] text-slate-500 font-mono';
+        }
+      }
+    }
+
+    function cycleSampleSensor() {
+      sampleIdx = (sampleIdx + 1) % sampleSensors.length;
+      document.getElementById('sim-device-input').value = sampleSensors[sampleIdx];
+      runShardSimulation();
+    }
+
+    function initComparisonChart() {
+      const ctx = document.getElementById('comparisonChart').getContext('2d');
+      new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: ['1k ops/s', '10k ops/s', '25k ops/s', '50k ops/s', '100k ops/s'],
+          datasets: [
+            {
+              label: 'ScyllaDB (C++ / Seastar)',
+              data: [0.6, 0.8, 1.1, 1.6, 2.4],
+              borderColor: '#22d3ee',
+              backgroundColor: 'rgba(34, 211, 238, 0.14)',
+              borderWidth: 3,
+              pointRadius: 4,
+              tension: 0.3,
+              fill: true,
+            },
+            {
+              label: 'Cassandra (JVM / GC)',
+              data: [3.2, 6.8, 14.5, 29.0, 58.0],
+              borderColor: '#f59e0b',
+              borderWidth: 2,
+              borderDash: [5, 4],
+              pointRadius: 3,
+              tension: 0.3,
+              fill: false,
+            },
+            {
+              label: 'SQL Classique (Verrous B-Tree)',
+              data: [4.5, 18.0, 48.0, 95.0, 180.0],
+              borderColor: '#f43f5e',
+              borderWidth: 2,
+              borderDash: [3, 3],
+              pointRadius: 3,
+              tension: 0.3,
+              fill: false,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: {
+              labels: { color: '#cbd5e1', font: { size: 11 } },
+            },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y} ms (P99)`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#94a3b8', font: { size: 10 } },
+              grid: { color: 'rgba(51, 65, 85, 0.25)' },
+            },
+            y: {
+              title: { display: true, text: 'Latence P99 (ms)', color: '#94a3b8', font: { size: 10 } },
+              ticks: { color: '#94a3b8', font: { size: 10 } },
+              grid: { color: 'rgba(51, 65, 85, 0.35)' },
+            },
+          },
+        },
+      });
+    }
+
+    function getDemoDeviceId() {
+      return document.getElementById('tuto-dev-id').value.trim() || 'demo-amphi-01';
+    }
+
+    function updateCqlPreviews() {
+      const id = getDemoDeviceId();
+      const name = document.getElementById('tuto-dev-name').value.trim() || 'Capteur Démo Amphi';
+      const loc = document.getElementById('tuto-dev-loc').value.trim() || 'Salle de Présentation';
+      const minT = document.getElementById('tuto-dev-min').value || '15';
+      const maxT = document.getElementById('tuto-dev-max').value || '65';
+      const today = getTodayStr();
+
+      document.getElementById('cql-preview-device').textContent =
+`INSERT INTO iot_poc.devices (
+  device_id, name, location, min_threshold, max_threshold, created_at
+) VALUES (
+  '${id}', '${name}', '${loc}', ${minT}, ${maxT}, toTimestamp(now())
+);`;
+
+      document.getElementById('cql-preview-ttl').textContent =
+`INSERT INTO iot_poc.sensor_telemetry (
+  device_id, bucket_date, recorded_at, temperature, humidity, power_kw, status
+) VALUES (
+  '${id}', '${today}', toTimestamp(now()), 92.5, 50.0, 21.4, 'CRITICAL_HIGH'
+) USING TTL 45;`;
+
+      document.getElementById('burst-target-label').textContent = id;
+      document.getElementById('open-dashboard-cta').href = `/?device=${encodeURIComponent(id)}`;
+    }
+
+    function markStepCompleted(stepNum) {
+      const prog = document.getElementById(`prog-${stepNum}`);
+      if (prog) {
+        prog.className = 'p-2.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 flex items-center gap-2 transition';
+        const circle = prog.querySelector('span:first-child');
+        if (circle) {
+          circle.textContent = 'OK';
+          circle.className = 'w-6 h-6 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center font-bold text-[10px] shrink-0';
+        }
+      }
+      const badge = document.getElementById(`badge-step-${stepNum}`);
+      if (badge) {
+        badge.className = 'px-2.5 py-1 rounded-lg text-xs font-bold border step-badge-done';
+        badge.textContent = `Étape ${stepNum} validée`;
+      }
+    }
+
+    async function executeStep2CreateDevice() {
+      const payload = {
+        device_id: getDemoDeviceId(),
+        name: document.getElementById('tuto-dev-name').value.trim() || 'Capteur Démo Amphi',
+        location: document.getElementById('tuto-dev-loc').value.trim() || 'Salle de Présentation',
+        sensor_type: 'demo_presentation',
+        min_threshold: parseFloat(document.getElementById('tuto-dev-min').value),
+        max_threshold: parseFloat(document.getElementById('tuto-dev-max').value),
+      };
+
+      const res = await fetch('/api/devices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const out = document.getElementById('step2-output');
+      out.classList.remove('hidden');
+
+      if (!res.ok) {
+        const err = await res.json();
+        out.className = 'p-3 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs font-mono text-rose-300';
+        out.textContent = `Erreur : ${err.detail}`;
+        return;
+      }
+
+      const data = await res.json();
+      out.className = 'p-3 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs font-mono text-emerald-300';
+      out.innerHTML = `Capteur <strong>${data.device_id}</strong> enregistré dans <code>devices</code> (Seuils : ${data.min_threshold}°C – ${data.max_threshold}°C).`;
+
+      // Also update the shard simulator to highlight this brand new sensor!
+      document.getElementById('sim-device-input').value = data.device_id;
+      runShardSimulation();
+      markStepCompleted(2);
+      refreshLiveSummary();
+    }
+
+    async function executeStep3Ingest(temp, ttlSeconds) {
+      const devId = getDemoDeviceId();
+      const res = await fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          device_id: devId,
+          temperature: temp,
+          humidity: 50.0,
+          power_kw: 21.4,
+          ttl_seconds: ttlSeconds,
+        }),
+      });
+      const data = await res.json();
+
+      watchedTtlDevice = devId;
+      watchedTtlTimestamp = data.recorded_at;
+      watchedInitialTtl = ttlSeconds;
+
+      const out = document.getElementById('step3-output');
+      out.classList.remove('hidden');
+      const isCrit = data.status !== 'NOMINAL';
+      out.innerHTML = `
+        <div class="${isCrit ? 'text-rose-300' : 'text-emerald-300'} font-bold">
+          Ligne insérée en ${data.write_latency_ms} ms → Statut : ${data.status} (TTL : ${data.ttl_seconds}s)
+        </div>
+        ${data.alert ? `<div class="text-rose-400">Alerte ajoutée dans <code>sensor_alerts</code> : ${data.alert}</div>` : '<div class="text-slate-400">Mesure nominale ajoutée dans <code>sensor_telemetry</code>.</div>'}
+      `;
+
+      markStepCompleted(3);
+      pollWatchedTtl();
+      refreshLiveSummary();
+    }
+
+    async function pollWatchedTtl() {
+      if (!watchedTtlDevice || !watchedTtlTimestamp) return;
+      try {
+        const res = await fetch(`/api/telemetry/${encodeURIComponent(watchedTtlDevice)}?limit=25`);
+        const rows = await res.json();
+        const match = rows.find((r) => r.recorded_at === watchedTtlTimestamp);
+
+        const bar = document.getElementById('ttl-progress-bar');
+        const statusEl = document.getElementById('ttl-monitor-status');
+        const detailEl = document.getElementById('ttl-monitor-detail');
+        const secEl = document.getElementById('ttl-monitor-seconds');
+
+        if (match && match.remaining_ttl > 0) {
+          const pct = Math.min(100, Math.max(0, (match.remaining_ttl / watchedInitialTtl) * 100));
+          bar.style.width = `${pct}%`;
+          statusEl.textContent = 'Ligne active en base';
+          statusEl.className = 'font-mono text-[11px] text-emerald-400 font-bold';
+          detailEl.textContent = `Partition (${watchedTtlDevice}, ${match.bucket_date}) • Temp: ${match.temperature}°C`;
+          secEl.textContent = `${match.remaining_ttl}s`;
+        } else {
+          bar.style.width = '0%';
+          statusEl.textContent = 'EXPIRÉE & SUPPRIMÉE AUTOMATIQUEMENT';
+          statusEl.className = 'font-mono text-[11px] text-rose-400 font-bold';
+          detailEl.textContent = 'Le TTL a atteint 0s : la ligne a été purgée sans aucun DELETE manuel !';
+          secEl.textContent = '0s (Purgée)';
+          watchedTtlTimestamp = null;
+        }
+      } catch (e) {
+        console.error('TTL poll error:', e);
+      }
+    }
+
+    async function executeStep4Burst(numRecords) {
+      const devId = getDemoDeviceId();
+      const out = document.getElementById('step4-output');
+      out.classList.remove('hidden');
+      out.className = 'p-2.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-xs font-mono text-amber-300';
+      out.textContent = `Injection de ${numRecords} mesures sur ${devId}...`;
+
+      const res = await fetch('/api/benchmark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          num_records: numRecords,
+          concurrency: 120,
+          ttl_seconds: 3600,
+          device_id: devId,
+        }),
+      });
+      const data = await res.json();
+
+      document.getElementById('tuto-bench-ops').textContent = data.throughput_ops_sec.toLocaleString('fr-FR');
+      document.getElementById('tuto-bench-ms').textContent = `${data.duration_ms} ms`;
+      document.getElementById('tuto-bench-p95').textContent = `${data.p95_latency_ms} ms`;
+
+      out.className = 'p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-xs font-mono text-emerald-300';
+      out.innerHTML = `${data.num_records.toLocaleString('fr-FR')} lignes insérées et compteur atomique incrémenté pour <strong>${devId}</strong>.`;
+
+      markStepCompleted(4);
+      markStepCompleted(5);
+      refreshLiveSummary();
+    }
+
+    async function refreshLiveSummary() {
+      try {
+        const [clusterRes, devicesRes] = await Promise.all([
+          fetch('/api/cluster'),
+          fetch('/api/devices'),
+        ]);
+        const cluster = await clusterRes.json();
+        const devices = await devicesRes.json();
+
+        document.getElementById('live-map-devices').textContent = `${devices.length} capteurs`;
+        document.getElementById('live-map-readings').textContent = `${(cluster.total_readings || 0).toLocaleString('fr-FR')} pts`;
+        document.getElementById('live-map-alerts').textContent = `${(cluster.total_alerts || 0).toLocaleString('fr-FR')} alertes`;
+      } catch (e) {
+        console.error('Summary refresh error:', e);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('sim-date-input').value = getTodayStr();
+      runShardSimulation();
+      initComparisonChart();
+      updateCqlPreviews();
+      refreshLiveSummary();
+
+      setInterval(pollWatchedTtl, 1000);
+      setInterval(refreshLiveSummary, 3000);
+    });
+  </script>
+</body>
+</html>

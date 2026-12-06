@@ -18,4 +18,4 @@ env/
 # Logs & local data
 *.log
 .env
-scylla_data/
+data/

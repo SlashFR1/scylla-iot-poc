@@ -43,6 +43,12 @@ async def root():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/tuto", include_in_schema=False)
+@app.get("/tutorial", include_in_schema=False)
+async def tutorial():
+    return FileResponse(STATIC_DIR / "tutorial.html")
+
+
 @app.get("/api/cluster")
 async def get_cluster_status():
     data = await asyncio.to_thread(db.get_cluster_overview)
