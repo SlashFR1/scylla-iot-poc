@@ -2,8 +2,6 @@
 
 Application Web pédagogique en **Python (FastAPI)** conçue pour démontrer visuellement **pourquoi utiliser ScyllaDB** et **comment modéliser une application IoT temps réel** (séries temporelles, `TTL`, compaction `TWCS`, compteurs atomiques distribués et ingestion concurrente).
 
-> **Support de cours complet** : consultez [document.pdf](./document.pdf) à la racine du projet pour le cours synthétique sur ScyllaDB et l'architecture complète de l'application.
-
 ---
 
 ## Prérequis obligatoires (Mandatory) & Installation depuis GitHub
