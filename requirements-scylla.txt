@@ -1,0 +1,4 @@
+# Dépendances pour connecter l'application à un vrai cluster ScyllaDB / ScyllaDB Cloud
+# Installation : pip install -r requirements-scylla.txt
+-r requirements.txt
+scylla-driver==3.28.9

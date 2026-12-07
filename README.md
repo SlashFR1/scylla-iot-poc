@@ -6,20 +6,70 @@ Application Web pédagogique en **Python (FastAPI)** conçue pour démontrer vis
 
 ---
 
-## Démarrage rapide (100 % Python, sans Docker)
+## Prérequis obligatoires (Mandatory) & Installation depuis GitHub
 
-### En 1 commande
+### Ce qui est obligatoire sur la machine
+- **Python 3.10 ou supérieur** (avec `pip` et `venv` inclus par défaut) — vérifiez avec `python3 --version` (macOS/Linux) ou `python --version` (Windows).
+- **Connexion Internet au premier lancement** (uniquement pour télécharger les 3 paquets de `requirements.txt` + charger Tailwind CSS et Chart.js dans le navigateur).
+- **Aucun Docker requis** et **aucune base de données externe à installer** : le moteur CQL embarqué (`data/scylla_local.db`) se crée automatiquement au démarrage.
+
+### Dépendances obligatoires (`requirements.txt`)
+| Paquet | Version | Rôle |
+|---|---|---|
+| `fastapi` | `0.115.5` | Serveur Web et API REST asynchrone |
+| `uvicorn[standard]` | `0.32.1` | Serveur ASGI pour exécuter FastAPI |
+| `pydantic` | `2.10.2` | Validation stricte des schémas JSON |
+
+*(Optionnel : pour brancher l'application sur un vrai cluster ScyllaDB ou ScyllaDB Cloud, utilisez `requirements-scylla.txt` qui ajoute `scylla-driver==3.28.9`.)*
+
+---
+
+## Cloner et lancer le projet
+
+### 1. Récupérer le dépôt GitHub
 ```bash
-./run.sh
+git clone https://github.com/SlashFR1/scylla-iot-poc.git
+cd scylla-iot-poc
 ```
-Le script crée automatiquement l'environnement virtuel `.venv`, installe les dépendances légères (`FastAPI`, `Uvicorn`, `Pydantic`) et démarre le serveur sur le port `8000`.
 
-### Accès aux pages
+### 2. Lancer en 1 commande (recommandé)
+- **Sur macOS / Linux :**
+  ```bash
+  chmod +x run.sh
+  ./run.sh
+  ```
+- **Sur Windows (Invite de commandes / PowerShell) :**
+  ```bat
+  run.bat
+  ```
+Le script crée automatiquement `.venv`, installe `requirements.txt` et démarre le serveur sur le port `8000`.
+
+### 3. Lancement manuel (alternatif)
+```bash
+# macOS / Linux
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+```powershell
+# Windows (PowerShell)
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+### 4. Accéder aux pages
 | Page | URL | Rôle |
 |---|---|---|
 | **Dashboard Live** | http://127.0.0.1:8000 | Supervision IoT temps réel, stress-test et test TTL |
 | **Tutoriel & Architecture** | http://127.0.0.1:8000/tuto | Support interactif pour présenter ScyllaDB aux étudiants |
 | **Documentation API** | http://127.0.0.1:8000/docs | Interface Swagger pour tester chaque endpoint REST |
+
+### Dépannage rapide
+- **Erreur `Address already in use` (port 8000 déjà occupé)** :
+  - macOS / Linux : `lsof -ti:8000 | xargs kill -9`
+  - Ou lancez sur un autre port : `.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001`
+- **Remettre les données à zéro** : supprimez le dossier `data/` puis relancez `./run.sh` (les 4 capteurs de démonstration seront recréés automatiquement).
 
 ---
 
@@ -99,11 +149,13 @@ Conçue comme **support de présentation devant des étudiants**, cette page exp
 
 ```text
 scylla/
-├── run.sh                   # Script de lancement en 1 commande (.venv + Uvicorn)
-├── requirements.txt         # Dépendances Python (FastAPI, Uvicorn, Pydantic)
+├── run.sh                   # Script de lancement macOS / Linux (.venv + Uvicorn)
+├── run.bat                  # Script de lancement Windows (.venv + Uvicorn)
+├── requirements.txt         # Dépendances obligatoires (FastAPI, Uvicorn, Pydantic)
+├── requirements-scylla.txt  # Dépendances optionnelles pour ScyllaDB Cloud / Cluster
 ├── document.pdf             # Cours concis et illustré sur ScyllaDB et l'application
-├── README.md                # Guide complet des pages et de l'architecture
-├── data/                    # Base locale persistante (SQLite WAL émulant le modèle CQL)
+├── README.md                # Prérequis obligatoires, guide des pages et architecture
+├── data/                    # Base locale persistante (créée automatiquement au lancement)
 └── app/
     ├── main.py              # Routes Web (/, /tuto) et API REST (/api/*)
     ├── database.py          # Moteur CQL local embarqué + support optionnel ScyllaDB Cloud
@@ -136,7 +188,7 @@ scylla/
 Par défaut, l'application fonctionne sans Docker ni installation externe grâce au moteur embarqué (`data/scylla_local.db`). Pour la brancher sur un vrai cluster **ScyllaDB** ou **ScyllaDB Cloud**, installez simplement `scylla-driver` et passez `SCYLLA_HOSTS` :
 
 ```bash
-.venv/bin/pip install scylla-driver
+.venv/bin/pip install -r requirements-scylla.txt
 SCYLLA_HOSTS="node-0.aws.cloud.scylladb.com" \
 SCYLLA_USERNAME="scylla" \
 SCYLLA_PASSWORD="votre_password" \
